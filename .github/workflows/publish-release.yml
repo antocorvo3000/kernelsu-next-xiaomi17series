@@ -1,0 +1,114 @@
+name: Build & publish KernelSU-Next LKM installer (Xiaomi 17 Series)
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'   # KernelSU-Next releases far less often than a kernel repo; every 6h is plenty
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Load device/KMI config
+        run: cat config.env >> "$GITHUB_ENV"
+
+      - name: Get latest upstream release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          data="$(gh api "repos/${UPSTREAM_REPO}/releases/latest")"
+          tag="$(echo "$data" | jq -r '.tag_name')"
+          html_url="$(echo "$data" | jq -r '.html_url')"
+          ko_url="$(echo "$data" | jq -r --arg n "$KO_ASSET_NAME" '.assets[] | select(.name==$n) | .browser_download_url')"
+          ksud_url="$(echo "$data" | jq -r --arg n "$KSUD_ASSET_NAME" '.assets[] | select(.name==$n) | .browser_download_url')"
+          apk_url="$(echo "$data" | jq -r --arg re "$APK_ASSET_PATTERN" '[.assets[] | select(.name|test($re))][0].browser_download_url // empty')"
+          if [ -z "$ko_url" ] || [ "$ko_url" = "null" ]; then
+            echo "::error::asset $KO_ASSET_NAME not found in upstream release $tag"
+            exit 1
+          fi
+          if [ -z "$ksud_url" ] || [ "$ksud_url" = "null" ]; then
+            echo "::error::asset $KSUD_ASSET_NAME not found in upstream release $tag"
+            exit 1
+          fi
+          if [ -z "$apk_url" ]; then
+            echo "::error::no asset matching pattern $APK_ASSET_PATTERN found in upstream release $tag"
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "html_url=$html_url"
+            echo "ko_url=$ko_url"
+            echo "ksud_url=$ksud_url"
+            echo "apk_url=$apk_url"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Skip if already published
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "${{ steps.upstream.outputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download upstream assets
+        if: steps.gate.outputs.already_published == 'false'
+        run: |
+          set -euo pipefail
+          curl -fL -o "$KO_ASSET_NAME"   "${{ steps.upstream.outputs.ko_url }}"
+          curl -fL -o "$KSUD_ASSET_NAME" "${{ steps.upstream.outputs.ksud_url }}"
+          curl -fL -o manager.apk        "${{ steps.upstream.outputs.apk_url }}"
+
+      - name: Build installer zip
+        if: steps.gate.outputs.already_published == 'false'
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-zip.sh
+          mkdir -p out
+          ./scripts/build-zip.sh \
+            "$KO_ASSET_NAME" "$KSUD_ASSET_NAME" manager.apk \
+            "${{ steps.upstream.outputs.tag }}" \
+            "out/kernelsu-next-xiaomi17series-${MAINTAINER}-${{ steps.upstream.outputs.tag }}.zip"
+
+      - name: Publish tagged release
+        if: steps.gate.outputs.already_published == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.upstream.outputs.tag }}"
+          sed \
+            -e "s#{{UPSTREAM_URL}}#${{ steps.upstream.outputs.html_url }}#" \
+            -e "s#{{KMI}}#${KMI}#" \
+            -e "s#{{MAINTAINER}}#${MAINTAINER}#" \
+            scripts/release-notes-template.md > notes.md
+          gh release create "$tag" out/*.zip \
+            --repo "${{ github.repository }}" \
+            --title "KernelSU-Next for Xiaomi 17 Series by ${MAINTAINER} - $tag" \
+            --notes-file notes.md
+
+      - name: Update rolling "latest" release
+        if: steps.gate.outputs.already_published == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view v1-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload v1-latest out/*.zip --repo "${{ github.repository }}" --clobber
+          else
+            gh release create v1-latest out/*.zip \
+              --repo "${{ github.repository }}" \
+              --title "KernelSU-Next for Xiaomi 17 Series by ${MAINTAINER} - always current" \
+              --notes "Always points at the latest build. Currently: ${{ steps.upstream.outputs.tag }}."
+          fi

@@ -1,0 +1,6 @@
+# Force LF line endings for everything in this repo, regardless of the
+# committing client's core.autocrlf setting. This repo is almost entirely
+# POSIX shell (installer scripts run inside TWRP/Android's busybox ash) --
+# CRLF line endings would break them silently. See the Kokuban sibling
+# repo's own history for a prior CRLF false-alarm caused by exactly this.
+* text=auto eol=lf

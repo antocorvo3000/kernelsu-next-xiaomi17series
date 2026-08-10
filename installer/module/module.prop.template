@@ -1,0 +1,6 @@
+id=kernelsu_next_manager_updater
+name=KernelSU Next Manager Auto-Update
+version=__KSU_TAG__
+versionCode=1
+author=__MAINTAINER__
+description=Keeps the KernelSU Next manager app (__MANAGER_PKG__) installed and up to date automatically. Staged directly onto /data by the TWRP flasher (not installed via the normal module-zip flow), then runs like any other KernelSU module from the next boot onward.
