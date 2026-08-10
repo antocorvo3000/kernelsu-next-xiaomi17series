@@ -16,7 +16,19 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Load device/KMI config
-        run: cat config.env >> "$GITHUB_ENV"
+        run: |
+          set -euo pipefail
+          . ./config.env
+          {
+            echo "UPSTREAM_REPO=$UPSTREAM_REPO"
+            echo "MAINTAINER=$MAINTAINER"
+            echo "KMI=$KMI"
+            echo "DEVICE_CODENAMES=$DEVICE_CODENAMES"
+            echo "KO_ASSET_NAME=$KO_ASSET_NAME"
+            echo "KSUD_ASSET_NAME=$KSUD_ASSET_NAME"
+            echo "APK_ASSET_PATTERN=$APK_ASSET_PATTERN"
+            echo "MANAGER_PKG=$MANAGER_PKG"
+          } >> "$GITHUB_ENV"
 
       - name: Get latest upstream release
         id: upstream
